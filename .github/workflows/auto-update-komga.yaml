@@ -1,0 +1,120 @@
+name: Auto Update Komga
+
+on:
+  schedule:
+    # Prüft alle 6 Stunden auf ein neues Komga-Release
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check for new Komga release and update files
+        id: check
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 - <<'PYEOF'
+          import json
+          import os
+          import re
+          import urllib.request
+          from pathlib import Path
+
+          # 1. Neuestes stabiles Release von gotson/komga abrufen
+          req = urllib.request.Request(
+              "https://api.github.com/repos/gotson/komga/releases/latest",
+              headers={
+                  "Accept": "application/vnd.github+json",
+                  "User-Agent": "Homeassistant-Addons-Auto-Updater",
+                  "Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}",
+              },
+          )
+          with urllib.request.urlopen(req) as resp:
+              release = json.loads(resp.read().decode("utf-8"))
+
+          latest = release["tag_name"].lstrip("v").strip()
+          print(f"Latest Komga release: {latest}")
+
+          # 2. Aktuelle Version aus Komga/config.yaml lesen
+          config_path = Path("Komga/config.yaml")
+          config_text = config_path.read_text(encoding="utf-8")
+          match = re.search(r'^version:\s*"([^"]+)"', config_text, re.MULTILINE)
+          if not match:
+              raise RuntimeError("Could not find version in Komga/config.yaml")
+
+          current = match.group(1).strip()
+          print(f"Current add-on version: {current}")
+
+          github_output = os.environ.get("GITHUB_OUTPUT")
+
+          if latest == current:
+              print("Already up to date.")
+              if github_output:
+                  with open(github_output, "a", encoding="utf-8") as f:
+                      f.write("updated=false\n")
+              raise SystemExit(0)
+
+          # 3. Komga/config.yaml aktualisieren
+          new_config = re.sub(
+              r'^version:\s*"[^"]+"',
+              f'version: "{latest}"',
+              config_text,
+              count=1,
+              flags=re.MULTILINE,
+          )
+          config_path.write_text(new_config, encoding="utf-8")
+
+          # 4. Komga/CHANGELOG.md erweitern (Schema beibehalten)
+          changelog_path = Path("Komga/CHANGELOG.md")
+          changelog_text = changelog_path.read_text(encoding="utf-8")
+          new_entry = (
+              f"## {latest}\n"
+              f"[https://github.com/gotson/komga/releases/tag/{latest}]"
+              f"(https://github.com/gotson/komga/releases/tag/{latest})\n\n"
+          )
+          header_comment = "<!-- https://developers.home-assistant.io/docs/add-ons/presentation#keeping-a-changelog -->\n"
+          if changelog_text.startswith(header_comment):
+              new_changelog = header_comment + new_entry + changelog_text[len(header_comment):]
+          else:
+              new_changelog = new_entry + changelog_text
+          changelog_path.write_text(new_changelog, encoding="utf-8")
+
+          # 5. README.md aktualisieren (aktuellsten Eintrag ersetzen)
+          readme_path = Path("README.md")
+          readme_text = readme_path.read_text(encoding="utf-8")
+          readme_pattern = (
+              r"## [0-9]+(?:\.[0-9]+)+\n"
+              r"https://github\.com/gotson/komga/releases/tag/[0-9]+(?:\.[0-9]+)+"
+          )
+          readme_replacement = (
+              f"## {latest}\n"
+              f"https://github.com/gotson/komga/releases/tag/{latest}"
+          )
+          new_readme, count = re.subn(readme_pattern, readme_replacement, readme_text, count=1)
+          if count == 0:
+              raise RuntimeError("Could not find Komga release block in README.md")
+          readme_path.write_text(new_readme, encoding="utf-8")
+
+          print(f"Updated files from {current} to {latest}.")
+          if github_output:
+              with open(github_output, "a", encoding="utf-8") as f:
+                  f.write("updated=true\n")
+                  f.write(f"version={latest}\n")
+          PYEOF
+
+      - name: Commit and push changes
+        if: steps.check.outputs.updated == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Komga/config.yaml Komga/CHANGELOG.md README.md
+          git commit -m "Update Komga to ${{ steps.check.outputs.version }}"
+          git push
