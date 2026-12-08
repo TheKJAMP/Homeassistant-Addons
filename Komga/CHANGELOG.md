@@ -1,4 +1,7 @@
 <!-- https://developers.home-assistant.io/docs/add-ons/presentation#keeping-a-changelog -->
+## 1.30.3
+[https://github.com/gotson/komga/releases/tag/1.30.3](https://github.com/gotson/komga/releases/tag/1.30.3)
+
 ## 1.30.2
 [https://github.com/gotson/komga/releases/tag/1.30.2](https://github.com/gotson/komga/releases/tag/1.30.2)
 
